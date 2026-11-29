@@ -59,15 +59,6 @@ async function swLog(line) {
   }
 }
 
-/** Una pagina presa dalla copia, senza le intestazioni che descrivono il corpo com'era in rete (compressione, lunghezza). */
-async function plainCopy(res) {
-  const headers = new Headers(res.headers);
-  headers.delete("content-encoding");
-  headers.delete("content-length");
-  headers.delete("transfer-encoding");
-  return new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers });
-}
-
 const isStaticPath = (path) =>
   path.startsWith("/_next/static/") || path.startsWith("/fonts/") || path.startsWith("/dictionaries/") || path.startsWith("/icons/");
 
@@ -156,7 +147,7 @@ async function pageFirstNetwork(event, request) {
   const cached = await cache.match(request, { ignoreVary: true });
   if (cached) {
     event.waitUntil(swLog("pagina " + path + ": dalla copia sul dispositivo"));
-    return plainCopy(cached);
+    return cached;
   }
   event.waitUntil(swLog("pagina " + path + ": NON è nella copia (aspetto la rete)"));
   // Niente copia: si aspetta ancora un po' la rete, poi la pagina di cortesia invece di restare appesi.

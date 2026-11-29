@@ -329,7 +329,8 @@ export async function checkOfflineReady(owner: string, repo: string): Promise<Re
       }
     }
   } catch {
-    pagineMancanti.push(...pages);
+    // cache illeggibili: nessuna pagina è garantita
+    pagineMancanti.splice(0, pagineMancanti.length, ...pages);
   }
   const capitoliMancanti: string[] = [];
   for (const path of info.capitoli) if (!(await loadPackedFile(owner, repo, path))) capitoliMancanti.push(path);
