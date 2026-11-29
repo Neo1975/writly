@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { downloadForTravel, loadTravelInfo, offlineSupported, removeTravelCopy, type DownloadProgress, type TravelInfo } from "@/lib/client/offline";
+import { checkOfflineReady, downloadForTravel, isReady, loadTravelInfo, offlineSupported, removeTravelCopy, type DownloadProgress, type Readiness, type TravelInfo } from "@/lib/client/offline";
 
 const formatDate = (ms: number) => new Intl.DateTimeFormat("it-IT", { dateStyle: "long", timeStyle: "short" }).format(ms);
 
@@ -13,6 +13,7 @@ export default function TravelCard({ owner, repo, online }: { owner: string; rep
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<DownloadProgress | null>(null);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const [ready, setReady] = useState<Readiness | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -21,6 +22,15 @@ export default function TravelCard({ owner, repo, online }: { owner: string; rep
       cancelled = true;
     };
   }, [owner, repo]);
+
+  // Ogni volta che la copia cambia (e all'apertura), si controlla che sia davvero tutto sul dispositivo.
+  useEffect(() => {
+    let cancelled = false;
+    if (info) checkOfflineReady(owner, repo).then((r) => !cancelled && setReady(r));
+    return () => {
+      cancelled = true;
+    };
+  }, [info, owner, repo]);
 
   async function download() {
     setBusy(true);
@@ -41,6 +51,7 @@ export default function TravelCard({ owner, repo, online }: { owner: string; rep
   async function remove() {
     await removeTravelCopy(owner, repo);
     setInfo(null);
+    setReady(null);
     setMessage(null);
   }
 
@@ -75,6 +86,29 @@ export default function TravelCard({ owner, repo, online }: { owner: string; rep
             <div>
               <progress className="travel-progress" value={progress.fatto} max={progress.totale} aria-label="Avanzamento del download" />
               <span className="small muted">{progress.passo}…</span>
+            </div>
+          )}
+          {info && ready && (
+            <div className={`notice ${isReady(ready) ? "notice-ok" : "notice-warn"}`} role="status">
+              {isReady(ready) ? (
+                <>
+                  Verificato: pronto per l&apos;uso senza rete ({ready.capitoliTotali} {ready.capitoliTotali === 1 ? "capitolo" : "capitoli"}, {ready.pagineTotali} pagine).
+                </>
+              ) : (
+                <>
+                  Non è ancora tutto pronto per l&apos;uso senza rete:
+                  <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                    {!ready.serviceWorker && <li>il servizio che apre l&apos;app senza rete non è attivo su questo dispositivo: chiudi e riapri Writly con la rete, poi «Aggiorna la copia»;</li>}
+                    {ready.pagineMancanti.length > 0 && (
+                      <li>
+                        mancano {ready.pagineMancanti.length} pagine su {ready.pagineTotali}
+                        {ready.pagineMancanti.length <= 3 ? ` (${ready.pagineMancanti.join(", ")})` : ""}: «Aggiorna la copia» con la rete;
+                      </li>
+                    )}
+                    {ready.capitoliMancanti.length > 0 && <li>mancano {ready.capitoliMancanti.length} capitoli: «Aggiorna la copia» con la rete.</li>}
+                  </ul>
+                </>
+              )}
             </div>
           )}
           {message && (

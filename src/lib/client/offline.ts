@@ -39,6 +39,10 @@ export interface DownloadProgress {
   passo: string;
 }
 
+/** Nomi delle cache del service worker (public/sw.js): devono restare uguali. */
+const PAGES_CACHE = "writly-pages-v1";
+const STATIC_CACHE = "writly-static-v1";
+
 const PREFIX = "writly:viaggio:";
 const infoKey = (owner: string, repo: string) => `${PREFIX}${owner}/${repo}`;
 const fileKey = (owner: string, repo: string, path: string) => `${PREFIX}file:${owner}/${repo}/${path}`;
@@ -131,21 +135,60 @@ export async function listTravelProjects(): Promise<TravelInfo[]> {
   }
 }
 
+/** Mette una risposta nella cache del dispositivo, senza passare dal service worker (che potrebbe non governare ancora questa pagina). */
+async function keepInCache(cacheName: string, url: string, res: Response): Promise<boolean> {
+  try {
+    if (!res.ok || res.redirected) return false;
+    await (await caches.open(cacheName)).put(url, res);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Il service worker è attivo? Senza, la pagina non si apre offline: meglio dirlo subito che al momento di partire. */
+async function serviceWorkerReady(timeoutMs = 8000): Promise<boolean> {
+  try {
+    const reg = await Promise.race([navigator.serviceWorker.ready, new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs))]);
+    return !!reg?.active;
+  } catch {
+    return false;
+  }
+}
+
 async function primePages(urls: string[], onStep: () => void) {
   // Il marchio nella barra in alto non è citato nel codice delle pagine come file di build: va chiesto da sé.
   const assets = new Set<string>(["/icons/icon.svg"]);
   for (const url of urls) {
     try {
-      // Con Accept: text/html il service worker tiene la pagina in cache.
       const res = await fetch(url, { headers: { Accept: "text/html" }, credentials: "same-origin" });
+      // Si tiene da sé, senza contare sul service worker (se la pagina non è ancora governata da lui non vedrebbe la richiesta).
+      await keepInCache(PAGES_CACHE, url, res.clone());
       if (res.ok) for (const a of extractAssetUrls(await res.text())) assets.add(a);
     } catch {
-      // una pagina in meno: si aprirà online
+      // una pagina in meno: la verifica finale lo segnala
     }
     onStep();
   }
-  // Script e stili delle pagine: passano dal service worker, che li tiene.
-  await Promise.all([...assets].map((a) => fetch(a).then((r) => r.arrayBuffer()).catch(() => null)));
+  await Promise.all([...assets].map((a) => fetch(a).then((r) => keepInCache(STATIC_CACHE, a, r)).catch(() => false)));
+}
+
+/** Tutti i file di build e di dizionario che questa pagina ha caricato finora (anche quelli «pigri», come il correttore ortografico). */
+async function keepLoadedAssets() {
+  const names = new Set(
+    performance
+      .getEntriesByType("resource")
+      .map((e) => {
+        try {
+          return new URL(e.name);
+        } catch {
+          return null;
+        }
+      })
+      .filter((u): u is URL => !!u && u.origin === location.origin && (u.pathname.startsWith("/_next/static/") || u.pathname.startsWith("/dictionaries/")))
+      .map((u) => u.pathname),
+  );
+  await Promise.all([...names].map((n) => fetch(n).then((r) => keepInCache(STATIC_CACHE, n, r)).catch(() => false)));
 }
 
 /**
@@ -154,6 +197,9 @@ async function primePages(urls: string[], onStep: () => void) {
  */
 export async function downloadForTravel(owner: string, repo: string, onProgress?: (p: DownloadProgress) => void): Promise<TravelInfo> {
   if (!offlineSupported()) throw new ClientApiError(0, "Questo browser non permette di tenere una copia per lavorare senza rete.");
+  if (!(await serviceWorkerReady())) {
+    throw new ClientApiError(0, "L'app non è ancora pronta per l'uso senza rete su questo dispositivo. Chiudi e riapri Writly (con la rete), aspetta qualche secondo e riprova.");
+  }
   const project = await api<ProjectData>(projectApi(owner, repo));
   const chapters: { path: string }[] = [];
   for (const work of project.opere) for (const c of work.capitoli) chapters.push({ path: chapterPath(work.slug, c.file) });
@@ -187,7 +233,10 @@ export async function downloadForTravel(owner: string, repo: string, onProgress?
   }
   // Immagini delle mappe: il service worker le tiene in cache.
   for (const sheet of sheets?.mappe ?? []) {
-    if (sheet.data.immagine) await fetch(mapImageUrl(owner, repo, sheet.data.immagine)).then((r) => r.arrayBuffer()).catch(() => null);
+    if (sheet.data.immagine) {
+      const url = mapImageUrl(owner, repo, sheet.data.immagine);
+      await fetch(url).then((r) => keepInCache(STATIC_CACHE, url, r)).catch(() => false);
+    }
   }
 
   await primePages(pages, () => step("Pagine"));
@@ -197,6 +246,7 @@ export async function downloadForTravel(owner: string, repo: string, onProgress?
   } catch {
     // senza correzione ortografica si scrive lo stesso
   }
+  await keepLoadedAssets();
   step("Dizionario");
 
   try {
@@ -233,4 +283,40 @@ export async function clearOfflineData(): Promise<void> {
   } catch {
     // niente da fare
   }
+}
+
+export interface Readiness {
+  serviceWorker: boolean;
+  /** Pagine che dovrebbero essere nella cache e non ci sono. */
+  pagineMancanti: string[];
+  pagineTotali: number;
+  capitoliMancanti: string[];
+  capitoliTotali: number;
+}
+
+export function isReady(r: Readiness): boolean {
+  return r.serviceWorker && r.pagineMancanti.length === 0 && r.capitoliMancanti.length === 0;
+}
+
+/** Controlla che quel che serve per aprire e scrivere senza rete sia davvero sul dispositivo. */
+export async function checkOfflineReady(owner: string, repo: string): Promise<Readiness | null> {
+  const info = await loadTravelInfo(owner, repo);
+  if (!info) return null;
+  let serviceWorker = false;
+  try {
+    serviceWorker = !!(await navigator.serviceWorker.getRegistration("/"))?.active;
+  } catch {
+    // niente service worker
+  }
+  const pages = pagesToCache(owner, repo, info.project);
+  const pagineMancanti: string[] = [];
+  try {
+    const cache = await caches.open(PAGES_CACHE);
+    for (const url of pages) if (!(await cache.match(url, { ignoreVary: true }))) pagineMancanti.push(url);
+  } catch {
+    pagineMancanti.push(...pages);
+  }
+  const capitoliMancanti: string[] = [];
+  for (const path of info.capitoli) if (!(await loadPackedFile(owner, repo, path))) capitoliMancanti.push(path);
+  return { serviceWorker, pagineMancanti, pagineTotali: pages.length, capitoliMancanti, capitoliTotali: info.capitoli.length };
 }

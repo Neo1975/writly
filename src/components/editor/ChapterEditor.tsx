@@ -341,7 +341,13 @@ export default function ChapterEditor({
         } catch (err) {
           // Senza rete si apre la copia scaricata «per il viaggio».
           const copy = !variant && (err as ClientApiError).status === 0 ? await loadTravelCopy(owner, repo, path) : null;
-          if (!copy) throw err;
+          if (!copy) {
+            // Senza rete e senza copia: si dice cosa fare, invece del generico «connessione assente».
+            if ((err as ClientApiError).status === 0 && !variant) {
+              throw new ClientApiError(0, "Senza connessione, e questo capitolo non è sul dispositivo. Con la rete, apri il progetto e usa «Scarica per il viaggio» (o «Aggiorna la copia»).");
+            }
+            throw err;
+          }
           proj = copy.project;
           remote = copy.file;
           copyFrom = copy.scaricatoIl;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProjectData } from "@/lib/server/projects";
-import { dataToCache, extractAssetUrls, pagesToCache } from "./offline";
+import { dataToCache, extractAssetUrls, isReady, pagesToCache } from "./offline";
 
 describe("file di build citati da una pagina", () => {
   it("li trova nei tag e nei dati RSC, una volta sola, sempre come /_next/static/…", () => {
@@ -64,5 +64,15 @@ describe("pagine e dati da tenere pronti", () => {
       "/api/progetti/neo/libro/opere/romanzo/statistiche",
       "/api/progetti/neo/libro/commenti?opera=romanzo&file=01-inizio.md",
     ]);
+  });
+});
+
+describe("verifica dell'uso senza rete", () => {
+  const ok = { serviceWorker: true, pagineMancanti: [], pagineTotali: 8, capitoliMancanti: [], capitoliTotali: 3 };
+  it("pronto solo con service worker attivo, tutte le pagine e tutti i capitoli", () => {
+    expect(isReady(ok)).toBe(true);
+    expect(isReady({ ...ok, serviceWorker: false })).toBe(false);
+    expect(isReady({ ...ok, pagineMancanti: ["/progetto/a/b"] })).toBe(false);
+    expect(isReady({ ...ok, capitoliMancanti: ["opere/x/capitoli/uno.md"] })).toBe(false);
   });
 });
