@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { checkOfflineReady, downloadForTravel, isReady, loadTravelInfo, offlineSupported, removeTravelCopy, type DownloadProgress, type Readiness, type TravelInfo } from "@/lib/client/offline";
 
@@ -117,7 +118,7 @@ export default function TravelCard({ owner, repo, online }: { owner: string; rep
             </div>
           )}
           <p className="hint" style={{ margin: 0 }}>
-            Su iPad: tocca Condividi e poi «Aggiungi alla schermata Home», così Writly si apre come un&apos;app a tutto schermo. Nella copia ci sono i capitoli della versione principale; schede, struttura e varianti servono la rete.
+            Su iPad: tocca Condividi e poi «Aggiungi alla schermata Home», così Writly si apre come un&apos;app a tutto schermo. Nella copia ci sono i capitoli della versione principale; schede, struttura e varianti servono la rete. Se qualcosa non va senza rete, <Link href="/diagnostica">la pagina Diagnostica</Link> mostra cosa è successo.
           </p>
         </>
       )}

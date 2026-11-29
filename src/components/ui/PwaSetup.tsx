@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
+import { installDiagnostics } from "@/lib/client/diag";
 import { clearOfflineData } from "@/lib/client/offline";
 
 function subscribe(onChange: () => void) {
@@ -27,6 +28,9 @@ export function useOnline(): boolean {
  */
 export default function PwaSetup() {
   const online = useOnline();
+  useEffect(() => {
+    installDiagnostics();
+  }, []);
   useEffect(() => {
     if (process.env.NODE_ENV !== "production" || !("serviceWorker" in navigator)) return;
     navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {

@@ -13,6 +13,7 @@
  * Le cache si chiamano «writly-…»: l'uscita dall'account le svuota (clearOfflineData).
  */
 const STATIC = "writly-static-v1";
+const LOG = "writly-log-v1";
 const PAGES = "writly-pages-v1";
 const PAGE_WAIT_MS = 3500;
 const RSC_WAIT_MS = 5000;
@@ -38,12 +39,34 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
       for (const name of await caches.keys()) {
-        if (name.startsWith("writly-") && name !== STATIC && name !== PAGES) await caches.delete(name);
+        if (name.startsWith("writly-") && name !== STATIC && name !== PAGES && name !== LOG) await caches.delete(name);
       }
       await self.clients.claim();
     })(),
   );
 });
+
+/** Registro per la pagina «Diagnostica»: cosa ha deciso il service worker per le pagine (ultime 60 righe). */
+async function swLog(line) {
+  try {
+    const cache = await caches.open(LOG);
+    const old = await cache.match("/__diag");
+    const lines = old ? await old.json() : [];
+    lines.push(new Date().toLocaleTimeString("it-IT") + " " + line);
+    await cache.put("/__diag", new Response(JSON.stringify(lines.slice(-60)), { headers: { "Content-Type": "application/json" } }));
+  } catch {
+    // il registro è solo un aiuto
+  }
+}
+
+/** Una pagina presa dalla copia, senza le intestazioni che descrivono il corpo com'era in rete (compressione, lunghezza). */
+async function plainCopy(res) {
+  const headers = new Headers(res.headers);
+  headers.delete("content-encoding");
+  headers.delete("content-length");
+  headers.delete("transfer-encoding");
+  return new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers });
+}
 
 const isStaticPath = (path) =>
   path.startsWith("/_next/static/") || path.startsWith("/fonts/") || path.startsWith("/dictionaries/") || path.startsWith("/icons/");
@@ -64,7 +87,12 @@ self.addEventListener("fetch", (event) => {
   // richiesta non fallisce e Next resterebbe in attesa per sempre. Dopo RSC_WAIT_MS la si fa fallire:
   // Next passa allora a una navigazione vera, che sotto serve la pagina in cache.
   if (request.headers.get("rsc") === "1" || request.headers.has("next-router-prefetch")) {
-    event.respondWith(fetchWithin(request, RSC_WAIT_MS));
+    event.respondWith(
+      fetchWithin(request, RSC_WAIT_MS).catch((err) => {
+        event.waitUntil(swLog("dati di navigazione " + url.pathname + " non arrivati (rete assente o più lenta di " + RSC_WAIT_MS / 1000 + " s)"));
+        throw err;
+      }),
+    );
     return;
   }
 
@@ -115,19 +143,28 @@ async function pageFirstNetwork(event, request) {
   });
   network.catch(() => {});
   const timeout = new Promise((resolve) => setTimeout(() => resolve(null), PAGE_WAIT_MS));
+  const path = new URL(request.url).pathname;
   try {
     const first = await Promise.race([network, timeout]);
-    if (first) return first;
+    if (first) {
+      if (request.mode === "navigate") event.waitUntil(swLog("pagina " + path + ": dalla rete (" + first.status + (first.redirected ? ", con rimando" : "") + ")"));
+      return first;
+    }
   } catch {
     // rete assente: si prova la copia
   }
   const cached = await cache.match(request, { ignoreVary: true });
-  if (cached) return cached;
+  if (cached) {
+    event.waitUntil(swLog("pagina " + path + ": dalla copia sul dispositivo"));
+    return plainCopy(cached);
+  }
+  event.waitUntil(swLog("pagina " + path + ": NON è nella copia (aspetto la rete)"));
   // Niente copia: si aspetta ancora un po' la rete, poi la pagina di cortesia invece di restare appesi.
   const giveUp = setTimeout(() => controller.abort(), PAGE_GIVE_UP_MS);
   try {
     return await network;
   } catch {
+    event.waitUntil(swLog("pagina " + path + ": mostro «Senza connessione»"));
     return offlinePage();
   } finally {
     clearTimeout(giveUp);

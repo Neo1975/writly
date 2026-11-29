@@ -39,6 +39,7 @@ describe("pagine e dati da tenere pronti", () => {
       "/",
       "/appunti",
       "/strutture",
+      "/diagnostica",
       "/progetto/neo/libro",
       "/progetto/neo/libro/personaggi",
       "/progetto/neo/libro/mondo",

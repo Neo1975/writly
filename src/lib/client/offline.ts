@@ -58,7 +58,7 @@ export function extractAssetUrls(html: string): string[] {
 /** Indirizzi delle pagine da tenere pronte: libreria, progetto, sezioni consultabili e un capitolo per volta. */
 export function pagesToCache(owner: string, repo: string, project: ProjectData): string[] {
   const root = `/progetto/${owner}/${repo}`;
-  const pages = ["/", "/appunti", "/strutture", root, `${root}/personaggi`, `${root}/mondo`, `${root}/appunti`, `${root}/panoramica`];
+  const pages = ["/", "/appunti", "/strutture", "/diagnostica", root, `${root}/personaggi`, `${root}/mondo`, `${root}/appunti`, `${root}/panoramica`];
   for (const work of project.opere) pages.push(`${root}/struttura/${work.slug}`);
   for (const work of project.opere) for (const c of work.capitoli) pages.push(`${root}/${work.slug}/${c.file.replace(/\.md$/, "")}`);
   return pages;
