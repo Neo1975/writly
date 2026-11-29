@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import Modal from "@/components/ui/Modal";
 import { api, ClientApiError } from "@/lib/client/api";
+import { useInstalledApp } from "@/lib/client/app-mode";
 import { listTravelProjects, type TravelInfo } from "@/lib/client/offline";
 import { PROJECT_TYPES, type ProjectType } from "@/lib/project/format";
 import { slugify } from "@/lib/project/slug";
@@ -17,6 +18,14 @@ interface LibraryData {
 
 const TYPE_LABEL: Record<ProjectType, string> = { racconto: "Racconto", romanzo: "Romanzo", saga: "Saga", webnovel: "Web novel (a puntate)" };
 
+interface LibraryEntry {
+  owner: string;
+  repo: string;
+  title: string;
+  online?: RepoSummary;
+  copy?: TravelInfo;
+}
+
 function formatDate(iso: string | null) {
   if (!iso) return "";
   return new Intl.DateTimeFormat("it-IT", { day: "numeric", month: "long", year: "numeric" }).format(new Date(iso));
@@ -27,32 +36,26 @@ export default function Library() {
   const [data, setData] = useState<LibraryData | null>(null);
   const [error, setError] = useState<ClientApiError | null>(null);
   const [dialog, setDialog] = useState<"crea" | "collega" | null>(null);
-  // Senza rete: i progetti scaricati su questo dispositivo.
+  // I progetti scaricati su questo dispositivo (si vedono sempre, anche con la rete).
   const [copies, setCopies] = useState<TravelInfo[]>([]);
+  const installed = useInstalledApp();
 
   const load = useCallback(async () => {
     setError(null);
     try {
       setData(await api<LibraryData>("/api/progetti"));
-      setCopies([]);
     } catch (err) {
       setError(err as ClientApiError);
-      if ((err as ClientApiError).status === 0) setCopies(await listTravelProjects());
     }
+    setCopies(await listTravelProjects());
   }, []);
 
   useEffect(() => {
     let cancelled = false;
+    listTravelProjects().then((found) => !cancelled && setCopies(found));
     api<LibraryData>("/api/progetti")
       .then((d) => !cancelled && setData(d))
-      .catch(async (err: ClientApiError) => {
-        if (cancelled) return;
-        setError(err);
-        if (err.status === 0) {
-          const found = await listTravelProjects();
-          if (!cancelled) setCopies(found);
-        }
-      });
+      .catch((err: ClientApiError) => !cancelled && setError(err));
     return () => {
       cancelled = true;
     };
@@ -66,6 +69,19 @@ export default function Library() {
   }, [load]);
 
   const open = (owner: string, repo: string) => router.push(`/progetto/${owner}/${repo}`);
+
+  // Un solo elenco: ogni progetto con l'indicazione di dove si trova (online, sul dispositivo, tutti e due).
+  const entries = useMemo(() => {
+    const map = new Map<string, LibraryEntry>();
+    for (const p of data?.progetti ?? []) map.set(`${p.owner}/${p.repo}`, { owner: p.owner, repo: p.repo, title: p.description?.replace(/ — progetto Writly.*$/, "") || p.repo, online: p });
+    for (const c of copies) {
+      const key = `${c.project.owner}/${c.project.repo}`;
+      const found = map.get(key);
+      if (found) found.copy = c;
+      else map.set(key, { owner: c.project.owner, repo: c.project.repo, title: c.project.manifest.titolo, copy: c });
+    }
+    return [...map.values()];
+  }, [data, copies]);
 
   return (
     <main className="page">
@@ -104,26 +120,7 @@ export default function Library() {
 
       {!data && !error && <p className="muted">Carico i progetti da GitHub…</p>}
 
-      {!data && copies.length > 0 && (
-        <section aria-labelledby="scaricati-titolo" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <h2 id="scaricati-titolo" className="serif" style={{ margin: 0 }}>
-            Scaricati su questo dispositivo
-          </h2>
-          <div className="grid-cards">
-            {copies.map((c) => (
-              <Link key={`${c.project.owner}/${c.project.repo}`} href={`/progetto/${c.project.owner}/${c.project.repo}`} className="card project-card">
-                <h2>{c.project.manifest.titolo}</h2>
-                <span className="small muted">
-                  {c.project.owner}/{c.project.repo}
-                </span>
-                <span className="small muted">Scaricato il {new Intl.DateTimeFormat("it-IT", { dateStyle: "long", timeStyle: "short" }).format(c.scaricatoIl)}</span>
-              </Link>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {data && data.progetti.length === 0 && (
+      {data && entries.length === 0 && (
         <div className="card">
           <h2 style={{ marginTop: 0 }} className="serif">
             Nessun progetto, per ora
@@ -135,16 +132,23 @@ export default function Library() {
         </div>
       )}
 
-      {data && data.progetti.length > 0 && (
+      {entries.length > 0 && (
         <div className="grid-cards">
-          {data.progetti.map((p) => (
-            <Link key={`${p.owner}/${p.repo}`} href={`/progetto/${p.owner}/${p.repo}`} className="card project-card">
-              <span className="badge">{p.private ? "Privato" : "Pubblico"}</span>
-              <h2>{p.description?.replace(/ — progetto Writly.*$/, "") || p.repo}</h2>
+          {entries.map((e) => (
+            <Link key={`${e.owner}/${e.repo}`} href={`/progetto/${e.owner}/${e.repo}`} className="card project-card">
+              <div className="row" style={{ gap: 6 }}>
+                {e.online && e.copy && <span className="badge">Online e sul dispositivo</span>}
+                {e.online && !e.copy && <span className="badge">Solo online</span>}
+                {!e.online && e.copy && <span className="badge">Sul dispositivo</span>}
+                {e.online && <span className="badge">{e.online.private ? "Privato" : "Pubblico"}</span>}
+              </div>
+              <h2>{e.title}</h2>
               <span className="small muted">
-                {p.owner}/{p.repo}
+                {e.owner}/{e.repo}
               </span>
-              {p.updatedAt && <span className="small muted">Ultima modifica: {formatDate(p.updatedAt)}</span>}
+              {e.online?.updatedAt && <span className="small muted">Ultima modifica: {formatDate(e.online.updatedAt)}</span>}
+              {e.copy && <span className="small muted">Copia scaricata il {new Intl.DateTimeFormat("it-IT", { dateStyle: "long", timeStyle: "short" }).format(e.copy.scaricatoIl)}</span>}
+              {installed && !e.copy && <span className="small muted">Per scriverlo da qui, aprilo e scaricalo sul dispositivo.</span>}
             </Link>
           ))}
         </div>

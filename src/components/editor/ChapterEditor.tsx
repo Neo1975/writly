@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import SaveDialog from "@/components/ui/SaveDialog";
 import { api, ClientApiError, projectApi } from "@/lib/client/api";
 import { clearDraft, loadDraft, saveDraft, saveDraftNow, type Draft } from "@/lib/client/drafts";
+import { useInstalledApp } from "@/lib/client/app-mode";
 import { loadTravelCopy, updatePackedFile } from "@/lib/client/offline";
 import {
   CHAPTER_STATUSES,
@@ -140,6 +141,8 @@ export default function ChapterEditor({
   const [ready, setReady] = useState(false);
   // Sale quando torna la rete mentre il capitolo non è ancora aperto: rifà il caricamento.
   const [reloadKey, setReloadKey] = useState(0);
+  // App installata (icona Home): il capitolo si apre solo dalla copia sul dispositivo.
+  const installed = useInstalledApp();
   const [notice, setNotice] = useState<Notice>(null);
   const [conflict, setConflict] = useState<Draft | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -334,13 +337,25 @@ export default function ChapterEditor({
         let remote: { text: string; sha: string };
         let copyFrom: number | null = null;
         try {
-          [proj, remote] = await Promise.all([
-            api<ProjectData>(base),
-            api<{ text: string; sha: string }>(`${base}/file?path=${encodeURIComponent(path)}${ramoQuery}`),
-          ]);
-          // La copia scaricata resta al passo con GitHub (solo versione principale).
-          if (!variant) void updatePackedFile(owner, repo, path, remote);
+          if (installed && !variant) {
+            // App installata: si apre sempre e solo la copia sul dispositivo, anche con la rete.
+            const copy = await loadTravelCopy(owner, repo, path);
+            if (!copy) {
+              throw new ClientApiError(0, "Questo capitolo non è sul dispositivo. Apri il progetto e usa «Scarica per il viaggio» (o «Aggiorna la copia»): serve la rete.");
+            }
+            proj = copy.project;
+            remote = copy.file;
+            copyFrom = copy.scaricatoIl;
+          } else {
+            [proj, remote] = await Promise.all([
+              api<ProjectData>(base),
+              api<{ text: string; sha: string }>(`${base}/file?path=${encodeURIComponent(path)}${ramoQuery}`),
+            ]);
+            // La copia scaricata resta al passo con GitHub (solo versione principale).
+            if (!variant) void updatePackedFile(owner, repo, path, remote);
+          }
         } catch (err) {
+          if (installed && !variant) throw err;
           // Senza rete si apre la copia scaricata «per il viaggio».
           const copy = !variant && (err as ClientApiError).status === 0 ? await loadTravelCopy(owner, repo, path) : null;
           if (!copy) {
@@ -357,7 +372,12 @@ export default function ChapterEditor({
         const draft = await draftPromise;
         if (cancelled) return;
         if (copyFrom !== null) {
-          setNotice({ kind: "info", text: `Senza connessione: lavori sulla copia scaricata il ${formatTime(copyFrom)}. Le modifiche restano su questo dispositivo; salvale su GitHub quando torna la rete.` });
+          setNotice({
+            kind: "info",
+            text: installed
+              ? `Lavori sulla copia sul dispositivo, scaricata il ${formatTime(copyFrom)}. Le modifiche restano qui e si salvano su GitHub da sole quando c'è la rete.`
+              : `Senza connessione: lavori sulla copia scaricata il ${formatTime(copyFrom)}. Le modifiche restano su questo dispositivo; salvale su GitHub quando torna la rete.`,
+          });
         }
         const doc = parseChapter(remote.text);
         shaRef.current = remote.sha;
@@ -396,7 +416,7 @@ export default function ChapterEditor({
     return () => {
       cancelled = true;
     };
-  }, [editor, base, path, draftKey, ramoQuery, variant, owner, repo, recompute, reloadKey]);
+  }, [editor, base, path, draftKey, ramoQuery, variant, owner, repo, recompute, reloadKey, installed]);
 
   // Se il capitolo non è ancora aperto (caricamento fermo o fallito per mancanza di rete),
   // quando la rete torna si riprova da sé, senza dover ricaricare la pagina.
