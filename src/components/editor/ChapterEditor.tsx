@@ -138,6 +138,8 @@ export default function ChapterEditor({
   const [project, setProject] = useState<ProjectData | null>(null);
   const [loadError, setLoadError] = useState<ClientApiError | null>(null);
   const [ready, setReady] = useState(false);
+  // Sale quando torna la rete mentre il capitolo non è ancora aperto: rifà il caricamento.
+  const [reloadKey, setReloadKey] = useState(0);
   const [notice, setNotice] = useState<Notice>(null);
   const [conflict, setConflict] = useState<Draft | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -394,7 +396,19 @@ export default function ChapterEditor({
     return () => {
       cancelled = true;
     };
-  }, [editor, base, path, draftKey, ramoQuery, variant, owner, repo, recompute]);
+  }, [editor, base, path, draftKey, ramoQuery, variant, owner, repo, recompute, reloadKey]);
+
+  // Se il capitolo non è ancora aperto (caricamento fermo o fallito per mancanza di rete),
+  // quando la rete torna si riprova da sé, senza dover ricaricare la pagina.
+  useEffect(() => {
+    if (ready) return;
+    const retry = () => {
+      setLoadError(null);
+      setReloadKey((k) => k + 1);
+    };
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, [ready]);
 
   // Controllo ortografico: Hunspell italiano + dizionario del progetto.
   useEffect(() => {

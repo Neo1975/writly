@@ -11,6 +11,9 @@ export class ClientApiError extends Error {
   }
 }
 
+/** Dopo quanto una lettura senza risposta si considera «senza rete». */
+const READ_TIMEOUT_MS = 8000;
+
 /**
  * Chiamata alle nostre API. Le letture (GET) tengono al passo la copia scaricata «per il
  * viaggio» e, senza rete, rispondono con quella copia se c'è; le scritture non si fanno
@@ -19,22 +22,32 @@ export class ClientApiError extends Error {
 export async function api<T>(url: string, init?: RequestInit & { json?: unknown }): Promise<T> {
   const { json, ...rest } = init ?? {};
   const isRead = (rest.method ?? "GET").toUpperCase() === "GET";
+  // Su iPad, con il wifi staccato, `fetch` a volte non fallisce: resta in attesa senza fine
+  // (e `navigator.onLine` può dire di sì). Una lettura che non risponde entro READ_TIMEOUT_MS
+  // si considera senza rete, così si passa alla copia scaricata invece di restare su «Caricamento…».
+  const controller = isRead && !rest.signal ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), READ_TIMEOUT_MS) : null;
   let res: Response;
+  let data: unknown;
   try {
     res = await fetch(url, {
       ...rest,
       headers: { ...(json !== undefined ? { "Content-Type": "application/json" } : {}), ...rest.headers },
       body: json !== undefined ? JSON.stringify(json) : rest.body,
       cache: "no-store",
+      ...(controller ? { signal: controller.signal } : {}),
     });
+    // Il timer resta attivo anche mentre si legge il corpo: l'attesa può bloccarsi pure lì.
+    data = await res.json().catch(() => ({}));
   } catch {
     if (isRead) {
       const copy = await readOfflineJson<T>(url);
       if (copy !== undefined) return copy;
     }
     throw new ClientApiError(0, "Connessione assente: le modifiche restano salvate in questo browser.");
+  } finally {
+    if (timer) clearTimeout(timer);
   }
-  const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new ClientApiError(res.status, (data as { error?: string }).error ?? `Errore ${res.status}`);
   }
