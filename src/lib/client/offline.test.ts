@@ -22,6 +22,14 @@ describe("file di build citati da una pagina", () => {
     );
   });
 
+  it("riconosce anche i file «immutable» di Vercel, nei tag e nei dati RSC", () => {
+    const html = `<script src="/_next/static/immutable/chunks/0d_ks0ow7ur6m.js"></script>
+      <script>self.__next_f.push([1,"I[\\"x\\",[\\"static/immutable/chunks/410yoi1vktum8.js\\",\\"static/immutable/chunks/3ku13d63xi4uv.js\\"]]"])</script>`;
+    expect(extractAssetUrls(html).sort()).toEqual(
+      ["/_next/static/immutable/chunks/0d_ks0ow7ur6m.js", "/_next/static/immutable/chunks/3ku13d63xi4uv.js", "/_next/static/immutable/chunks/410yoi1vktum8.js"].sort(),
+    );
+  });
+
   it("non inventa nulla se la pagina non ne cita", () => {
     expect(extractAssetUrls("<html><body>ciao</body></html>")).toEqual([]);
   });

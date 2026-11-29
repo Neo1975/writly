@@ -50,7 +50,8 @@ const fileKey = (owner: string, repo: string, path: string) => `${PREFIX}file:${
 /** Indirizzi dei file di build (script, stili, wasm) citati da una pagina, anche nei dati RSC dove sono senza `/_next/`. */
 export function extractAssetUrls(html: string): string[] {
   const found = new Set<string>();
-  const re = /(?:\/_next\/)?static\/(?:chunks|css|media)\/[^"'\\\s<>()]+?\.(?:js|css|wasm|woff2?)/g;
+  // Su Vercel (e con `supportsImmutableAssets`) i file stanno sotto static/immutable/…
+  const re = /(?:\/_next\/)?static\/(?:immutable\/)?(?:chunks|css|media)\/[^"'\\\s<>()]+?\.(?:js|css|wasm|woff2?)/g;
   for (const m of html.matchAll(re)) found.add(m[0].startsWith("/_next/") ? m[0] : `/_next/${m[0]}`);
   return [...found];
 }
