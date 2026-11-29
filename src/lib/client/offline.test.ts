@@ -69,11 +69,12 @@ describe("pagine e dati da tenere pronti", () => {
 });
 
 describe("verifica dell'uso senza rete", () => {
-  const ok = { serviceWorker: true, pagineMancanti: [], pagineTotali: 8, capitoliMancanti: [], capitoliTotali: 3 };
+  const ok = { serviceWorker: true, pagineMancanti: [], pagineTotali: 8, capitoliMancanti: [], capitoliTotali: 3, fileMancanti: [] };
   it("pronto solo con service worker attivo, tutte le pagine e tutti i capitoli", () => {
     expect(isReady(ok)).toBe(true);
     expect(isReady({ ...ok, serviceWorker: false })).toBe(false);
     expect(isReady({ ...ok, pagineMancanti: ["/progetto/a/b"] })).toBe(false);
     expect(isReady({ ...ok, capitoliMancanti: ["opere/x/capitoli/uno.md"] })).toBe(false);
+    expect(isReady({ ...ok, fileMancanti: ["/_next/static/chunks/a.js"] })).toBe(false);
   });
 });

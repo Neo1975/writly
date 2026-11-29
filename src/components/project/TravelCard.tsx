@@ -107,6 +107,7 @@ export default function TravelCard({ owner, repo, online }: { owner: string; rep
                       </li>
                     )}
                     {ready.capitoliMancanti.length > 0 && <li>mancano {ready.capitoliMancanti.length} capitoli: «Aggiorna la copia» con la rete.</li>}
+                    {ready.fileMancanti.length > 0 && <li>mancano {ready.fileMancanti.length} file dell&apos;app usati dalle pagine scaricate: «Aggiorna la copia» con la rete.</li>}
                   </ul>
                 </>
               )}

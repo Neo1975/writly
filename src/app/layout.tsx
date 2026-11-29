@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import Link from "next/link";
 import { auth, signOut } from "@/auth";
+import { EARLY_DIAG_SCRIPT } from "@/lib/client/early-diag";
 import QuickCapture from "@/components/notes/QuickCapture";
 import PwaSetup, { SignOutButton } from "@/components/ui/PwaSetup";
 import SyncStatus from "@/components/ui/SyncStatus";
@@ -23,9 +25,12 @@ async function signOutAction() {
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   const session = await auth();
+  // Il nonce della CSP (messo da proxy.ts) serve allo script di diagnostica in testa alla pagina.
+  const nonce = /'nonce-([^']+)'/.exec((await headers()).get("content-security-policy") ?? "")?.[1];
   return (
     <html lang="it">
       <body>
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: EARLY_DIAG_SCRIPT }} />
         <header className="topbar">
           <Link href="/" className="brand">
             {/* eslint-disable-next-line @next/next/no-img-element -- piccolo SVG locale, niente da ottimizzare */}

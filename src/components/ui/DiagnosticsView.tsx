@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { clearDiag, readDiag } from "@/lib/client/diag";
-import { listTravelProjects } from "@/lib/client/offline";
+import { checkOfflineReady, listTravelProjects } from "@/lib/client/offline";
 
 interface Snapshot {
   installata: boolean;
@@ -34,7 +34,15 @@ async function collect(): Promise<Snapshot> {
   } catch {
     cache.push("cache non leggibili");
   }
-  const copie = (await listTravelProjects()).map((c) => `${c.project.owner}/${c.project.repo}: ${c.capitoli.length} capitoli, scaricata il ${new Date(c.scaricatoIl).toLocaleString("it-IT")}`);
+  const copie: string[] = [];
+  for (const c of await listTravelProjects()) {
+    copie.push(`${c.project.owner}/${c.project.repo}: ${c.capitoli.length} capitoli, scaricata il ${new Date(c.scaricatoIl).toLocaleString("it-IT")}`);
+    const r = await checkOfflineReady(c.project.owner, c.project.repo);
+    if (r) {
+      copie.push(`  pagine mancanti: ${r.pagineMancanti.join(", ") || "nessuna"}`);
+      copie.push(`  file dell'app mancanti: ${r.fileMancanti.join(", ") || "nessuno"}`);
+    }
+  }
   return { installata, rete: navigator.onLine, serviceWorker: worker, cache, copie, browser: navigator.userAgent, registro: readDiag(), servizio };
 }
 

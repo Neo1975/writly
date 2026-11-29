@@ -292,10 +292,12 @@ export interface Readiness {
   pagineTotali: number;
   capitoliMancanti: string[];
   capitoliTotali: number;
+  /** File di script e stile citati dalle pagine in cache che non sono nella cache dei file. */
+  fileMancanti: string[];
 }
 
 export function isReady(r: Readiness): boolean {
-  return r.serviceWorker && r.pagineMancanti.length === 0 && r.capitoliMancanti.length === 0;
+  return r.serviceWorker && r.pagineMancanti.length === 0 && r.capitoliMancanti.length === 0 && r.fileMancanti.length === 0;
 }
 
 /** Controlla che quel che serve per aprire e scrivere senza rete sia davvero sul dispositivo. */
@@ -310,13 +312,25 @@ export async function checkOfflineReady(owner: string, repo: string): Promise<Re
   }
   const pages = pagesToCache(owner, repo, info.project);
   const pagineMancanti: string[] = [];
+  const fileMancanti = new Set<string>();
   try {
     const cache = await caches.open(PAGES_CACHE);
-    for (const url of pages) if (!(await cache.match(url, { ignoreVary: true }))) pagineMancanti.push(url);
+    const statics = await caches.open(STATIC_CACHE);
+    for (const url of pages) {
+      const hit = await cache.match(url, { ignoreVary: true });
+      if (!hit) {
+        pagineMancanti.push(url);
+        continue;
+      }
+      // Ogni pagina in cache cita i suoi script e stili: devono esserci anche loro, altrimenti senza rete non parte.
+      for (const asset of extractAssetUrls(await hit.clone().text())) {
+        if (!(await statics.match(asset, { ignoreSearch: true }))) fileMancanti.add(asset);
+      }
+    }
   } catch {
     pagineMancanti.push(...pages);
   }
   const capitoliMancanti: string[] = [];
   for (const path of info.capitoli) if (!(await loadPackedFile(owner, repo, path))) capitoliMancanti.push(path);
-  return { serviceWorker, pagineMancanti, pagineTotali: pages.length, capitoliMancanti, capitoliTotali: info.capitoli.length };
+  return { serviceWorker, pagineMancanti, pagineTotali: pages.length, capitoliMancanti, capitoliTotali: info.capitoli.length, fileMancanti: [...fileMancanti] };
 }
