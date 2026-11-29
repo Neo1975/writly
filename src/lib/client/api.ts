@@ -13,6 +13,10 @@ export class ClientApiError extends Error {
 
 /** Dopo quanto una lettura senza risposta si considera «senza rete». */
 const READ_TIMEOUT_MS = 8000;
+/** Dopo una lettura appesa, per quanto tempo le altre si arrendono subito (si azzera al ritorno della rete). */
+const STALLED_FOR_MS = 20000;
+let stalledUntil = 0;
+if (typeof window !== "undefined") window.addEventListener("online", () => (stalledUntil = 0));
 
 /**
  * Chiamata alle nostre API. Le letture (GET) tengono al passo la copia scaricata «per il
@@ -26,7 +30,15 @@ export async function api<T>(url: string, init?: RequestInit & { json?: unknown 
   // (e `navigator.onLine` può dire di sì). Una lettura che non risponde entro READ_TIMEOUT_MS
   // si considera senza rete, così si passa alla copia scaricata invece di restare su «Caricamento…».
   const controller = isRead && !rest.signal ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), READ_TIMEOUT_MS) : null;
+  // Appena una lettura è rimasta appesa, le successive non aspettano altri 8 secondi ciascuna.
+  const stalled = isRead && Date.now() < stalledUntil;
+  const timer = controller ? setTimeout(
+        () => {
+          if (!stalled) stalledUntil = Date.now() + STALLED_FOR_MS;
+          controller.abort();
+        },
+        stalled ? 0 : READ_TIMEOUT_MS,
+      ) : null;
   let res: Response;
   let data: unknown;
   try {

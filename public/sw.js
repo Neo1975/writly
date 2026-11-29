@@ -5,15 +5,30 @@
  *   prima la cache, poi la rete, e si ricorda quel che arriva.
  * - Pagine: prima la rete (se risponde entro pochi secondi, anche con rete lenta in treno),
  *   altrimenti l'ultima copia vista. Una pagina in cache porta con sé la sua CSP e il suo nonce.
- * - Le chiamate alle API (tranne le immagini delle mappe) e i dati di navigazione di Next.js
- *   non passano da qui: capitoli, schede e struttura stanno nella copia scaricata nel browser
- *   (IndexedDB), non nella cache delle pagine.
+ * - Le chiamate alle API (tranne le immagini delle mappe) non passano da qui: capitoli, schede e
+ *   struttura stanno nella copia scaricata nel browser (IndexedDB), non nella cache delle pagine.
+ * - I dati di navigazione di Next.js passano da qui solo per un limite di tempo: con la rete appesa
+ *   falliscono dopo pochi secondi e Next ricarica la pagina intera, servita dalla cache.
  *
  * Le cache si chiamano «writly-…»: l'uscita dall'account le svuota (clearOfflineData).
  */
 const STATIC = "writly-static-v1";
 const PAGES = "writly-pages-v1";
 const PAGE_WAIT_MS = 3500;
+const RSC_WAIT_MS = 5000;
+// Pagina non in cache e rete appesa: dopo questo tempo si mostra la pagina «Senza connessione».
+const PAGE_GIVE_UP_MS = 9000;
+
+/** Come fetch, ma se non arrivano le intestazioni entro `ms` la richiesta fallisce (il corpo non ha limite). */
+async function fetchWithin(request, ms) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    return await fetch(request, { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 self.addEventListener("install", () => {
   self.skipWaiting();
@@ -44,6 +59,14 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (url.pathname.startsWith("/api/")) return;
+
+  // Navigazione «dentro l'app» di Next.js (dati RSC): con la rete appesa (iPad col wifi staccato) la
+  // richiesta non fallisce e Next resterebbe in attesa per sempre. Dopo RSC_WAIT_MS la si fa fallire:
+  // Next passa allora a una navigazione vera, che sotto serve la pagina in cache.
+  if (request.headers.get("rsc") === "1" || request.headers.has("next-router-prefetch")) {
+    event.respondWith(fetchWithin(request, RSC_WAIT_MS));
+    return;
+  }
 
   if (isStaticPath(url.pathname)) {
     event.respondWith(staticFirst(request));
@@ -77,9 +100,17 @@ async function imageNetworkFirst(request) {
 
 async function pageFirstNetwork(event, request) {
   const cache = await caches.open(PAGES);
-  const network = fetch(request).then((res) => {
+  const controller = new AbortController();
+  const network = fetch(request, { signal: controller.signal }).then(async (res) => {
     // Niente pagine che rimandano altrove (accesso richiesto): non sono la pagina.
-    if (res.ok && !res.redirected && res.type === "basic") event.waitUntil(cache.put(request, res.clone()));
+    if (res.ok && !res.redirected && res.type === "basic") {
+      // Può arrivare dopo che la risposta è già partita (copia in cache): `waitUntil` non sarebbe più permesso.
+      try {
+        await cache.put(request, res.clone());
+      } catch {
+        // la copia è solo di scorta
+      }
+    }
     return res;
   });
   network.catch(() => {});
@@ -92,10 +123,14 @@ async function pageFirstNetwork(event, request) {
   }
   const cached = await cache.match(request, { ignoreVary: true });
   if (cached) return cached;
+  // Niente copia: si aspetta ancora un po' la rete, poi la pagina di cortesia invece di restare appesi.
+  const giveUp = setTimeout(() => controller.abort(), PAGE_GIVE_UP_MS);
   try {
     return await network;
   } catch {
     return offlinePage();
+  } finally {
+    clearTimeout(giveUp);
   }
 }
 
